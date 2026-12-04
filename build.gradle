@@ -1,0 +1,199 @@
+
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // JSON processing
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.22.4'
+
+    // Embed our ORIGINAL polished HTML/CSS interface inside the native Swing
+    // window. OpenJFX WebView renders the same source as the browser preview.
+    // The platform-specific binaries are resolved for Windows/macOS/Linux.
+    def fxVersion = '21.0.12'
+    def osName = System.getProperty('os.name').toLowerCase(java.util.Locale.ROOT)
+    def cpuArch = System.getProperty('os.arch').toLowerCase(java.util.Locale.ROOT)
+    def fxPlatform = osName.contains('win') ? 'win'
+            : osName.contains('mac') ? (cpuArch.contains('aarch64') || cpuArch.contains('arm') ? 'mac-aarch64' : 'mac')
+            : (cpuArch.contains('aarch64') || cpuArch.contains('arm') ? 'linux-aarch64' : 'linux')
+    ['base', 'graphics', 'controls', 'media', 'web', 'swing'].each { moduleName ->
+        implementation "org.openjfx:javafx-${moduleName}:${fxVersion}:${fxPlatform}"
+    }
+
+    // Unit testing
+    testImplementation platform('org.junit:junit-bom:5.14.1')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+// The team keeps tests in a root-level test/ folder (not Gradle's default src/test).
+sourceSets {
+    test {
+        java {
+            srcDirs = ['test/java']
+        }
+    }
+}
+
+// Starts the study-space server:  ./gradlew runServer --args="data/study_spaces.json 8080"
+tasks.register('runServer', JavaExec) {
+    description = 'Starts the CHUPA study-space server'
+    group = 'application'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ca.ubc.chupa.server.ServerMain'
+}
+
+// Launch the Java server and open the integrated CHUPA browser UI.
+// Usage: .\gradlew.bat runWeb  (Windows) or ./gradlew runWeb (macOS/Linux)
+tasks.register('runWeb', JavaExec) {
+    description = 'Runs the real CHUPA Java backend and opens the browser frontend'
+    group = 'application'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ca.ubc.chupa.server.WebAppMain'
+}
+
+// CHUPA desktop window. Run ServerMain in another process first. No Chrome tab.
+tasks.register('runDesktop', JavaExec) {
+    description = 'Runs CHUPA in a Swing desktop window with embedded pixel-matched WebView'
+    group = 'application'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ca.ubc.chupa.app.ChupaDesktopApp'
+}
+
+// The original cinematic Swing frontend remains accessible separately.
+tasks.register('runClassicDesktop', JavaExec) {
+    description = 'Runs the original CHUPA V5 Swing application with expanded campus guide'
+    group = 'application'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ca.ubc.chupa.app.ChupaClassicDesktopApp'
+}
+
+// Optional legacy native controls (the old, non-pixel-matched dashboard).
+tasks.register('runLegacyDashboard', JavaExec) {
+    description = 'Runs the earlier native-controls prototype for comparison'
+    group = 'application'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ca.ubc.chupa.app.ChupaLegacyDashboardApp'
+}
+
+// ---------------------------------------------------------------------------------------
+// Standalone app (no IntelliJ, no Gradle, no separate server for the end user)
+//
+//   gradlew runApp         server + desktop window in one process (what the .exe does)
+//   gradlew packageApp     build/jpackage/app/CHUPA/CHUPA.exe  (folder, double-click to run)
+//   gradlew zipApp         build/distributions/CHUPA-portable.zip  (zip of the folder above)
+//   gradlew packageInstaller  build/jpackage/installer/CHUPA-1.0.0.exe  (needs WiX Toolset 3.x)
+//
+// jpackage bundles its own Java runtime, so the person running CHUPA does not need Java.
+// It must be run ON Windows to produce a Windows .exe (it cannot cross-compile).
+// ---------------------------------------------------------------------------------------
+jar {
+    archiveFileName = 'chupa.jar'
+}
+
+tasks.register('runApp', JavaExec) {
+    description = 'Runs CHUPA like the installed app: Java backend + desktop window in one process'
+    group = 'application'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ca.ubc.chupa.app.ChupaLauncher'
+}
+
+def packagingVersion = '1.0.0'
+def isWindowsHost = System.getProperty('os.name').toLowerCase(java.util.Locale.ROOT).contains('win')
+def jpackageBin = new File(System.getProperty('java.home'), 'bin/' + (isWindowsHost ? 'jpackage.exe' : 'jpackage'))
+def stageDir = layout.buildDirectory.dir('jpackage/input')
+def imageDir = layout.buildDirectory.dir('jpackage/app')
+def installerDir = layout.buildDirectory.dir('jpackage/installer')
+
+def jpackageArgs = { String type, File input, File dest ->
+    def args = [
+        jpackageBin.absolutePath,
+        '--type', type,
+        '--name', 'CHUPA',
+        '--app-version', packagingVersion,
+        '--vendor', 'CPEN 221 Group 24',
+        '--description', 'CHUPA - find your place to study at UBC',
+        '--input', input.absolutePath,
+        '--main-jar', 'chupa.jar',
+        '--main-class', 'ca.ubc.chupa.app.ChupaLauncher',
+        '--dest', dest.absolutePath,
+        // JavaFX itself is on the classpath as jars (not modules), so a trimmed runtime keeps missing
+        // JDK modules it only needs indirectly (jdk.unsupported.desktop, jdk.jsobject, ...).
+        // Including every JDK module is the same set IntelliJ runs with, so nothing can be missing.
+        '--add-modules', 'ALL-MODULE-PATH',
+        // $APPDIR is expanded by the jpackage launcher at start-up (single quotes keep it literal here).
+        '--java-options', '-Dchupa.appdir=$APPDIR',
+        '--java-options', '-Dfile.encoding=UTF-8',
+        '--java-options', '-Xmx768m'
+    ]
+    if (isWindowsHost) {
+        args += ['--icon', file('packaging/chupa.ico').absolutePath]
+        if (type == 'exe') {
+            args += ['--win-menu', '--win-menu-group', 'CHUPA', '--win-shortcut',
+                     '--win-dir-chooser', '--win-per-user-install']
+        }
+    }
+    return args
+}
+
+def requireJpackage = {
+    if (!jpackageBin.exists()) {
+        throw new GradleException("jpackage was not found at ${jpackageBin}. " +
+            "Run Gradle with a full JDK 21 or newer (not a JRE).")
+    }
+}
+
+tasks.register('stageApp', Sync) {
+    description = 'Collects chupa.jar, its libraries and the data folder as jpackage input'
+    group = 'distribution'
+    dependsOn tasks.named('jar')
+    into stageDir
+    from(tasks.named('jar'))
+    from(configurations.runtimeClasspath)
+    from('data') {
+        into 'data'
+        // Created at runtime on each user's computer; never ship a developer's copies.
+        exclude 'occupancy_reports.json', 'community_ratings.json', 'vending_suggestions.json'
+    }
+}
+
+tasks.register('packageApp', Exec) {
+    description = 'Builds the self-contained CHUPA app folder (CHUPA.exe on Windows)'
+    group = 'distribution'
+    dependsOn tasks.named('stageApp')
+    doFirst {
+        requireJpackage()
+        delete imageDir.get().asFile
+        imageDir.get().asFile.mkdirs()
+    }
+    commandLine jpackageArgs('app-image', stageDir.get().asFile, imageDir.get().asFile)
+}
+
+tasks.register('zipApp', Zip) {
+    description = 'Zips the app folder so it can be shared; unzip and double-click CHUPA.exe'
+    group = 'distribution'
+    dependsOn tasks.named('packageApp')
+    from(imageDir.get().asFile)
+    archiveFileName = 'CHUPA-portable.zip'
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+}
+
+tasks.register('packageInstaller', Exec) {
+    description = 'Builds a Windows Setup .exe with Start-menu and desktop shortcuts (needs WiX 3.x)'
+    group = 'distribution'
+    dependsOn tasks.named('stageApp')
+    doFirst {
+        requireJpackage()
+        delete installerDir.get().asFile
+        installerDir.get().asFile.mkdirs()
+    }
+    commandLine jpackageArgs(isWindowsHost ? 'exe' : 'app-image', stageDir.get().asFile, installerDir.get().asFile)
+}

@@ -1,0 +1,29 @@
+# Gradle
+.gradle/
+build/
+
+# Java
+*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Runtime-generated community occupancy reports
+data/occupancy_reports.json
+
+# Runtime data created by the app
+data/community_ratings.json
+data/photo_index.json
+data/user_photos/
+data/google_enrichment.json
+
+# Third-party photos with unconfirmed reuse rights are not committed
+collected_photos/
+photos_inbox/
+photo_review/
+
+# OS noise
+.DS_Store
+Thumbs.db
